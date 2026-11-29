@@ -69,4 +69,10 @@ def validate(r):
   if r.get(k) is not None and r[k]<0:raise ValueError(k+' must be nonnegative')
  for k in ['soc','humidity','efficiency']:
   if r.get(k) is not None and not 0<=r[k]<=100: raise ValueError(k+' out of range')
+ for k in ['acceleration_x','acceleration_y','acceleration_z','acceleration','power_w']:
+  v=r.get(k)
+  if v is not None and (isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v)):raise ValueError('Invalid '+k)
+ if r.get('acceleration') is not None and r['acceleration']<0:raise ValueError('Negative acceleration magnitude')
+ for k in ['solar_relay','battery_relay','load_relay','buzzer_status','fault_status','source_availability_simulated']:
+  if r.get(k) is not None and (not isinstance(r[k],(bool,int)) or r[k] not in (0,1)):raise ValueError('Invalid '+k)
  return r
