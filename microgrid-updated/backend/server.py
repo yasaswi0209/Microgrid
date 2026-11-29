@@ -32,12 +32,21 @@ if os.getenv('MICROGRID_RULES'):
  Engine(LIVE_RULES)
 def _ingest(r):
  validate(r)
+ if r['source']=='live':
+  # Bench telemetry is not a calibrated measurement or equipment risk assessment.
+  if r.get('power_w') is not None and r.get('sensor_valid') in (True,1):
+   r['bench_load_w']=max(0,r['power_w'])
+  else:r['bench_load_w']=None
+  r['grid_connected']=False if r.get('measurement_stage')=='bench' else None
+  r['source_changed']=False
  if r['source']=='live' and r['timestamp']<time.time()-30:raise ValueError('Live reading is older than 30 seconds; synchronize device clock')
  if r['timestamp']>time.time()+30: raise ValueError('Timestamp too far in future')
  with LOCK,connect() as c:
   old=c.execute('SELECT data,ts FROM readings WHERE device=? AND source=? ORDER BY ts DESC LIMIT 1',(r['device_id'],r['source'])).fetchone()
   if old and r['timestamp']<=old['ts']: raise ValueError('Duplicate or out-of-order reading')
   previous=json.loads(old['data']) if old else None
+  if r['source']=='live':
+   r['source_changed']=bool(previous and previous.get('selected_source') is not None and r.get('selected_source') is not None and previous['selected_source']!=r['selected_source'])
   rules= None if r['source']=='simulation' else LIVE_RULES or []
   engine=ENGINES.setdefault((r['device_id'],r['source']),Engine(rules))
   valid=r['quality']=='good'
@@ -102,6 +111,13 @@ def _ingest(r):
     if a:c.execute('UPDATE alerts SET updated=?,data=? WHERE id=?',(r['timestamp'],json.dumps(f),a['id']))
     else:c.execute('INSERT INTO alerts(device,source,factor,status,opened,updated,data) VALUES(?,?,?,?,?,?,?)',(r['device_id'],r['source'],f['key'],'active',r['timestamp'],r['timestamp'],json.dumps(f)))
    elif a and f['status']=='Normal': c.execute("UPDATE alerts SET status='resolved',updated=? WHERE id=?",(r['timestamp'],a['id']))
+  if r['source']=='live' and r.get('fault_status') in (0,1):
+   a=c.execute("SELECT id FROM alerts WHERE device=? AND source=? AND factor='device_fault' AND status!='resolved'",(r['device_id'],r['source'])).fetchone()
+   if r['fault_status']:
+    detail=json.dumps(dict(label='Device reported fault',action=r.get('fault_reason') or 'Inspect device',status='Critical'))
+    if a:c.execute('UPDATE alerts SET updated=?,data=? WHERE id=?',(r['timestamp'],detail,a['id']))
+    else:c.execute('INSERT INTO alerts(device,source,factor,status,opened,updated,data) VALUES(?,?,?,?,?,?,?)',(r['device_id'],r['source'],'device_fault','active',r['timestamp'],r['timestamp'],detail))
+   elif a:c.execute("UPDATE alerts SET status='resolved',updated=? WHERE id=?",(r['timestamp'],a['id']))
   c.execute('INSERT INTO readings(device,source,ts,data) VALUES(?,?,?,?)',(r['device_id'],r['source'],r['timestamp'],json.dumps(r)))
  return r
 
@@ -193,7 +209,7 @@ class Handler(SimpleHTTPRequestHandler):
   if p.path=='/api/health':return self.json({'ok':True,'uptime_seconds':round(time.time()-STARTED),'model_loaded':bool(MODELS),'model_device':MODELS.get('device_id'),'rules_configured':bool(LIVE_RULES),'stream':'event-driven SSE','database':'SQLite WAL','model_error':MODEL_ERROR})
   if p.path=='/api/rules':return self.json({'rules':LIVE_RULES or [],'configured':bool(LIVE_RULES),'source':'MICROGRID_RULES equipment profile','formula':'100 × sum(weight × severity) / sum(available weights)','coverage_required':80,'warning_duration_seconds':5,'critical_override':True})
   if p.path=='/api/export':
-   state=snapshot(mode,device);fields=(['timestamp','issued_at','solar','load','grid','solar_prediction','load_prediction'] if mode=='dataset' else ['timestamp','solar','load','grid','voltage','current','temperature','soc','irradiance','efficiency','humidity','power_w','energy_kwh','acceleration_x','acceleration_y','acceleration_z','acceleration','solar_relay','battery_relay','load_relay','buzzer_status','fault_status','decision','quality','measurement_stage'])
+   state=snapshot(mode,device);fields=(['timestamp','issued_at','solar','load','grid','solar_prediction','load_prediction'] if mode=='dataset' else ['timestamp','solar','load','grid','voltage','current','temperature','soc','irradiance','efficiency','humidity','power_w','energy_kwh','acceleration_x','acceleration_y','acceleration_z','acceleration','solar_relay','battery_relay','load_relay','buzzer_status','fault_status','decision','quality','measurement_stage','solar_voltage','battery_voltage','ina_voltage','extra_relay','selected_source','automatic_mode','fault_reason','sensor_valid','measured_energy_kwh','bench_load_w','source_changed'])
    buf=io.StringIO();writer=csv.DictWriter(buf,fieldnames=fields);writer.writeheader()
    writer.writerows({k:r.get(k) for k in fields} for r in state['history'])
    payload=buf.getvalue().encode();self.send_response(200);self.send_header('Content-Type','text/csv');self.send_header('Content-Disposition','attachment; filename=microgrid-readings.csv');self.send_header('Content-Length',str(len(payload)));self.end_headers();self.wfile.write(payload);return

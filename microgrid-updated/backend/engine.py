@@ -59,7 +59,7 @@ def validate(r):
  if r['quality'] not in ['good','invalid']: raise ValueError('Invalid quality')
  if not isinstance(r['units'],dict): raise ValueError('units must be an object')
  if isinstance(r['timestamp'],bool) or not isinstance(r['timestamp'],(int,float)) or not math.isfinite(r['timestamp']): raise ValueError('Invalid timestamp')
- units={'voltage':'V','current':'A','temperature':'C','converter_temperature':'C','soc':'%','solar':'kW','wind':'kW','load':'kW','grid':'kW','battery':'kW','losses':'kW','humidity':'%','wind_speed':'m/s','converter_input_kw':'kW','converter_output_kw':'kW','irradiance':'W/m2','efficiency':'%'}
+ units={'voltage':'V','current':'A','temperature':'C','converter_temperature':'C','soc':'%','solar':'kW','wind':'kW','load':'kW','grid':'kW','battery':'kW','losses':'kW','humidity':'%','wind_speed':'m/s','converter_input_kw':'kW','converter_output_kw':'kW','irradiance':'W/m2','efficiency':'%','solar_voltage':'V','battery_voltage':'V','ina_voltage':'V'}
  for k,u in units.items():
   if r.get(k) is not None:
    v=r[k]
@@ -73,6 +73,12 @@ def validate(r):
   v=r.get(k)
   if v is not None and (isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v)):raise ValueError('Invalid '+k)
  if r.get('acceleration') is not None and r['acceleration']<0:raise ValueError('Negative acceleration magnitude')
- for k in ['solar_relay','battery_relay','load_relay','buzzer_status','fault_status','source_availability_simulated']:
+ for k in ['solar_relay','battery_relay','load_relay','buzzer_status','fault_status','source_availability_simulated','extra_relay','automatic_mode','sensor_valid']:
   if r.get(k) is not None and (not isinstance(r[k],(bool,int)) or r[k] not in (0,1)):raise ValueError('Invalid '+k)
+ if r.get('selected_source') is not None and r['selected_source'] not in ('SOLAR','BATTERY','NONE'): raise ValueError('Invalid selected_source')
+ for k in ('fault_reason','decision'):
+  if r.get(k) is not None and (not isinstance(r[k],str) or len(r[k])>512): raise ValueError('Invalid '+k)
+ for k in ('solar_voltage','battery_voltage','ina_voltage','measured_energy_kwh'):
+  v=r.get(k)
+  if v is not None and (isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v<0): raise ValueError('Invalid '+k)
  return r
